@@ -1,7 +1,13 @@
-NIGHTSTREAM — Personal streaming library
+NIGHTSTREAM — private offline streaming library
 
-Run locally: open index.html in a modern browser, or preferably run a local HTTP server from this folder:
-  python -m http.server 8000
-Then visit http://localhost:8000 . Use the same browser and URL each time.
+Requires Python 3.10+ and a modern browser. No pip packages, internet connection, cloud or account required.
 
-Upload a title, season number, multiple episodes and an optional cover. Videos are copied to IndexedDB on your device. The browser controls available storage and may evict it; retain original files. MP4 H.264/AAC and WebM are recommended. MKV/AVI and some other codecs may not play natively. Autoplay next episode starts five seconds after the previous one ends. Browser autoplay policies can require pressing play. The library is local only, with no account, cloud sync, or transcoding. Use videos you have permission to store and play.
+Run from the project directory:
+  python server.py
+Open http://localhost:8000. Do not use python -m http.server; it cannot provide the library API.
+
+Upload your own videos and optional cover. Files and playback metadata are stored in .nightstream/ beside server.py (ignored by Git). Keep that folder for backups; deleting it deletes your library. Earlier browser-stored files are not migrated automatically; import originals again. Server listens only on loopback. Keep it running while watching.
+
+Next episode: for videos over 60 seconds, the countdown starts in the last 30 seconds (an estimated credits window, not actual credits detection). It lasts 8 seconds; click Next episode to skip immediately or Cancel to keep watching. End-of-video fallback covers short clips. Use the Fullscreen button in the player footer to retain the custom overlay in fullscreen; the browser's native video fullscreen may hide it.
+
+MP4 with H.264/AAC is recommended; codec support depends on the browser. Large files use byte-range streaming, not an in-memory browser database.
