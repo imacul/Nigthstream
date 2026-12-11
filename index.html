@@ -3,6 +3,20 @@
 #playNextNow{position:relative;overflow:hidden;background:#555;color:white;min-width:170px;isolation:isolate}.fill{position:absolute;inset:0;background:white;transform:scaleX(0);transform-origin:left;z-index:0;mix-blend-mode:normal}.next-label{position:relative;mix-blend-mode:difference;color:white}.next-overlay{background:#151515e8;box-shadow:0 8px 35px #0008;animation:nextEnter .3s ease-out;max-width:340px;z-index:3}.next-overlay .actions{margin-top:12px}.video-wrap:fullscreen{background:black}.video-wrap:fullscreen video{width:100%;height:100%}@keyframes nextEnter{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
 
 .player-bottom{display:flex;flex-direction:column;align-items:stretch;gap:4px;background:#111;padding:8px 3% 12px}.transport{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.transport button{padding:9px 12px}.transport #volume{width:85px;padding:0;border:0;accent-color:white}.timeline{height:32px;position:relative;cursor:pointer;touch-action:none}.wave-track{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}.wave-track path{fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:3}.wave-track #waveBase{stroke:#ffffff38}.wave-track #wavePlayed{stroke:#fff;filter:drop-shadow(0 0 4px #ffffff45)}.timeline #scrubber{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;opacity:0;cursor:pointer;z-index:2}.timeline:focus-within{outline:2px solid #fff8;border-radius:6px}.timeline #waveThumb{position:absolute;top:50%;left:0;width:11px;height:11px;background:white;border-radius:50%;transform:translate(-50%,-50%);pointer-events:none;box-shadow:0 0 7px #fff5}.player:fullscreen{width:100%;height:100%;background:#080809}.player:fullscreen .video-wrap{min-height:0}.video-wrap video{cursor:pointer}.transport #timeReadout{font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* Fullscreen cinema mode: overlay controls instead of reserving video space. */
+.player:fullscreen{display:block;position:relative;inset:auto;width:100%;height:100%;background:#000}
+.player:fullscreen .video-wrap{position:absolute;inset:0;width:100%;height:100%}
+.player:fullscreen .video-wrap video{width:100%;height:100%;object-fit:contain}
+.player:fullscreen .player-top,.player:fullscreen .player-bottom{position:absolute;left:0;right:0;z-index:5;transition:opacity .25s ease,transform .25s ease}
+.player:fullscreen .player-top{top:0;background:linear-gradient(#000c,transparent);padding-bottom:32px}
+.player:fullscreen .player-bottom{bottom:0;background:linear-gradient(transparent,#000d);padding-top:26px}
+.player:fullscreen.controls-hidden{cursor:none}
+.player:fullscreen.controls-hidden video{cursor:none}
+.player:fullscreen.controls-hidden .player-top{opacity:0;transform:translateY(-12px);pointer-events:none}
+.player:fullscreen.controls-hidden .player-bottom{opacity:0;transform:translateY(12px);pointer-events:none}
+.player:fullscreen .next-overlay{bottom:145px;z-index:6}
+@media(prefers-reduced-motion:reduce){.player:fullscreen .player-top,.player:fullscreen .player-bottom{transition:none}}
 </style></head><body><header><div class="logo">NIGHTSTREAM</div><button class="nav" onclick="window.scrollTo({top:0,behavior:'smooth'})">Home</button><button class="nav" onclick="document.querySelector('#library').scrollIntoView({behavior:'smooth'})">My library</button><div class="spacer"></div><input id="search" placeholder="Search your library" aria-label="Search library"><button class="primary" id="uploadBtn">＋ Upload</button></header><section class="hero" id="hero"><div class="hero-content"><div class="eyebrow" id="heroLabel">YOUR PERSONAL CINEMA</div><h1 id="heroTitle">Your shows.<br>Your rules.</h1><p id="heroDesc">Bring your own movies and series. Pick up where you left off, and let the next episode play automatically.</p><div class="actions"><button class="white" id="heroPlay">＋ Add your first series</button><button class="secondary" id="heroDetails" hidden>Episodes</button></div></div></section><main><section id="continueSection" hidden><h2>Continue watching</h2><div class="grid" id="continueGrid"></div></section><section id="library"><div class="row"><h2>My library</h2><div class="spacer"></div><span class="muted" id="count"></span></div><div class="grid" id="libraryGrid"></div><div id="empty" class="empty"><strong>Your next binge starts here.</strong>Upload a season or a movie to create your own streaming library.<div class="actions" style="justify-content:center"><button class="primary" onclick="openUpload()">Upload videos</button></div></div></section><p class="muted">Private library · Videos are saved on this computer in the .nightstream folder. No internet required.</p></main>
 <dialog id="upload"><div class="dialog-head"><h2>Add to library</h2><button class="close" onclick="upload.close()">✕</button></div><form id="uploadForm"><label for="showName">Movie or series title</label><input id="showName" required placeholder="e.g. The Blacklist"><label for="season">Season number (not episode count; use 1 for a movie)</label><input id="season" type="number" min="1" value="1" required><label for="videos">Select video files (multiple allowed)</label><input id="videos" type="file" accept="video/*,.mkv,.avi,.m4v,.mp4,.webm,.mov" multiple required><p class="muted">Files are sorted by episode number in the filename when possible, otherwise by natural filename order. You can reorder them afterward.</p><label for="poster">Optional cover image</label><input id="poster" type="file" accept="image/*"><p class="notice" id="uploadStatus"></p><div class="actions"><button class="primary" id="saveBtn" type="submit">Add to library</button></div></form></dialog>
 <dialog id="details"><div class="dialog-head"><h2 id="detailsTitle"></h2><button class="close" onclick="details.close()">✕</button></div><p class="muted" id="detailsMeta"></p><div class="actions"><button class="white" id="detailsPlay">▶ Play</button><button class="secondary" id="addMore">＋ Add episodes</button><button class="secondary" id="editSeason">Edit details</button><button class="secondary" id="deleteShow">Delete season</button></div><h2>Episodes</h2><div id="episodes"></div></dialog>
@@ -37,4 +51,22 @@ if(end>0)path+=' L'+end+' '+h;wavePlayed.setAttribute('d',end>0?path:'');waveThu
 function startWave(){if(!frame){previous=performance.now();frame=requestAnimationFrame(paintWave)}}
 new MutationObserver(()=>{if($('player').classList.contains('active')){syncTransport();startWave()}else{cancelAnimationFrame(frame);frame=0}}).observe($('player'),{attributes:true,attributeFilter:['class']});
 document.addEventListener('keydown',e=>{if(!$('player').classList.contains('active')||e.altKey||e.ctrlKey||e.metaKey||/^(INPUT|BUTTON|TEXTAREA|SELECT)$/.test(e.target.tagName))return;if(e.code==='Space'){e.preventDefault();togglePlayback()}else if(e.key==='ArrowLeft'||e.key==='ArrowRight'){if(Number.isFinite(video.duration)){e.preventDefault();video.currentTime=Math.max(0,Math.min(video.duration,video.currentTime+(e.key==='ArrowRight'?10:-10)))}}else if(e.key.toLowerCase()==='f')$('fullscreen').click();else if(e.key.toLowerCase()==='m')$('mute').click()});syncTransport();
+
+const cinemaPlayer=$('player');
+let cinemaTimer=null;
+function cinemaFullscreen(){return document.fullscreenElement===cinemaPlayer}
+function showCinemaControls(){
+  clearTimeout(cinemaTimer);
+  cinemaPlayer.classList.remove('controls-hidden');
+  if(!cinemaFullscreen()||video.paused)return;
+  cinemaTimer=setTimeout(()=>{
+    if(!cinemaFullscreen()||video.paused)return;
+    if(cinemaPlayer.querySelector('.player-top:hover,.player-bottom:hover')||cinemaPlayer.querySelector('.player-top :focus-visible,.player-bottom :focus-visible')){showCinemaControls();return}
+    cinemaPlayer.classList.add('controls-hidden');
+  },3000);
+}
+for(const event of ['pointermove','pointerdown','touchstart','focusin'])cinemaPlayer.addEventListener(event,showCinemaControls,{passive:true});
+document.addEventListener('keydown',()=>{if(cinemaFullscreen())showCinemaControls()});
+document.addEventListener('fullscreenchange',()=>{$('fullscreen').textContent=cinemaFullscreen()?'Exit fullscreen':'Fullscreen';showCinemaControls()});
+for(const event of ['play','pause','ended'])video.addEventListener(event,showCinemaControls);
 </script></body></html>
