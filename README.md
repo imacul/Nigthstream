@@ -26,7 +26,7 @@ NightStream is a lightweight, local-first media library for watching movies and 
 
 ![Fullscreen player with playback controls and previous-season navigation](docs/screenshots/player.webp)
 
-Screenshots illustrate the app using a personal media library. TV series, video files, and third-party artwork are not supplied as playable content by NightStream. Use media you have permission to access.
+Screenshots illustrate the app using a personal media library. No TV episodes or playable video files are bundled. Third-party artwork and video frames visible in the screenshots belong to their respective rights holders and are not covered by the project's software license. Use media you have permission to access.
 
 ## Quick start
 
@@ -41,8 +41,6 @@ python server.py
 If your system uses `python3` instead of `python`, run `python3 server.py`.
 
 Open [http://localhost:8000](http://localhost:8000) in your browser. Keep the terminal running while you watch.
-
-> The latest multi-season and folder-scanning changes are currently on the `feat/multi-season-library` branch until [PR #1](https://github.com/imacul/Nigthstream/pull/1) is merged. To try that version, run `git switch feat/multi-season-library` before starting the server.
 
 ## Build your library
 
@@ -89,3 +87,7 @@ See [README.txt](README.txt) for additional implementation details and folder-sc
 ## Feedback
 
 NightStream is an early-stage project. Bug reports, feature suggestions, and contributions are welcome through [GitHub Issues](https://github.com/imacul/Nigthstream/issues).
+
+## License
+
+NightStream's source code and original documentation are available under the [MIT License](LICENSE). Third-party media, artwork and video frames shown in screenshots are excluded.
