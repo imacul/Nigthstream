@@ -160,9 +160,91 @@ async function deleteEpisode(seasonId,episodeId){
   finally{episodeDeletionPending=false;details.inert=false}
 }
 function openDetails(id){const s=shows.find(x=>x.id===id);if(!s)return;detailId=id;$('episodeDeleteStatus').textContent='';$('detailsTitle').textContent=s.title;$('detailsMeta').textContent=seasonSummary(s);const siblings=seasonsFor(s),selector=$('seasonSelector');selector.replaceChildren(...siblings.map((record,index)=>{const opt=node('option','', 'Season '+record.season+' ('+record.episodes.length+' '+(record.episodes.length===1?'episode':'episodes')+')'+(siblings.filter(x=>Number(x.season)===Number(record.season)).length>1?' · record '+(index+1):''));opt.value=record.id;return opt}));selector.value=id;selector.onchange=()=>openDetails(selector.value);$('addSeason').onclick=()=>{details.close();openUpload(null,id)};$('detailsPlay').onclick=()=>{details.close();play(id,progressEpisode(s))};$('addMore').onclick=()=>{details.close();openUpload(id)};$('editSeason').onclick=()=>{details.close();$('editTitle').value=s.title;$('editNumber').value=s.season;$('editError').textContent='';$('editForm').onsubmit=async e=>{e.preventDefault();const title=$('editTitle').value.trim(),season=Number($('editNumber').value);if(!title||!Number.isSafeInteger(season)||season<1)return;if(duplicateSeason(shows,title,season,s.id)&&(seriesKey(title)!==seriesKey(s.title)||season!==Number(s.season))){$('editError').textContent='That season already exists for this title.';return}const button=$('editSave');button.disabled=true;try{await put('shows',{...s,title,season});$('editDialog').close();await refresh();openDetails(id)}catch(err){$('editError').textContent=err.message}finally{button.disabled=false}};$('editDialog').showModal()};$('deleteShow').onclick=async()=>{if(!confirm(`Delete ${s.title}, season ${s.season}, from this local library?`))return;await remove('shows',s.id);for(const ep of s.episodes)await remove('videos',ep.id);if(s.poster&&!shows.some(x=>x.id!==s.id&&x.poster===s.poster))await remove('posters',s.poster);details.close();await refresh()};$('detailsPlay').disabled=!s.episodes.length;$('episodes').replaceChildren(...s.episodes.map((ep,i)=>{const r=node('div','episode'),name=node('div','name',ep.name);if(ep.linked)name.append(node('div','linked-label','Linked file'));if(ep.position>0&&ep.duration>0){const status=node('div','episode-progress','Resume · '+Math.min(100,Math.round(ep.position/ep.duration*100))+'% watched');status.append(progressBar(ep));name.append(status)}r.append(node('span','muted episode-number',String(i+1).padStart(2,'0')),name);for(const [txt,delta] of [['↑',-1],['↓',1]]){const b=node('button','secondary',txt);b.disabled=i+delta<0||i+delta>=s.episodes.length;b.setAttribute('aria-label',delta<0?'Move episode up':'Move episode down');b.onclick=async()=>{const last=s.episodes[progressEpisode(s)]?.id;[s.episodes[i],s.episodes[i+delta]]=[s.episodes[i+delta],s.episodes[i]];s.lastIndex=s.episodes.findIndex(e=>e.id===last);await put('shows',s);openDetails(id);render()};r.append(b)}const b=node('button','white','▶');b.setAttribute('aria-label','Play episode '+(i+1));b.onclick=()=>{details.close();play(id,i)};r.append(b);const del=node('button','episode-delete',ep.linked?'Remove':'Delete');del.setAttribute('aria-label',(ep.linked?'Remove':'Delete')+' episode '+(i+1)+': '+ep.name);del.onclick=async()=>{if(episodeDeletionPending)return;del.disabled=true;try{await deleteEpisode(id,ep.id)}finally{del.disabled=false}};r.append(del);return r}));if(!details.open)details.showModal()}
-let nextDismissed=false,nextAnimation=null;function clearNext(){clearTimeout(nextTimer);nextTimer=null;nextAnimation?.cancel();nextAnimation=null;$('nextOverlay').classList.add('hidden')}function showNext(){if(!current||nextDismissed||nextTimer!==null||!$('autoplay').checked||episodeIndex+1>=current.episodes.length)return;$('nextName').textContent='Episode '+(episodeIndex+2)+': '+current.episodes[episodeIndex+1].name;$('nextOverlay').classList.remove('hidden');nextAnimation=$('playNextNow').querySelector('.fill').animate([{transform:'scaleX(0)'},{transform:'scaleX(1)'}],{duration:8000,fill:'forwards',easing:'linear'});nextTimer=setTimeout(()=>step(1,true),8000)}async function saveProgress(){if(!current||!Number.isFinite(video.duration))return;const ep=current.episodes[episodeIndex];ep.duration=video.duration;ep.position=video.ended?0:video.currentTime;current.lastIndex=video.ended&&episodeIndex+1<current.episodes.length?episodeIndex+1:episodeIndex;current.lastWatched=Date.now();try{await put('shows',current)}catch{}}
-async function play(id,i){clearNext();nextDismissed=false;if(current){video.pause();await saveProgress()}const s=shows.find(x=>x.id===id);if(!s||!s.episodes[i])return;current=s;episodeIndex=i;lastSaved=0;const ep=s.episodes[i];$('player').classList.add('active');$('nowPlaying').textContent=`${s.title} · S${s.season} E${i+1}`;$('prev').disabled=i===0;$('next').disabled=i===s.episodes.length-1;$('playerStatus').textContent='';if(objectUrl)URL.revokeObjectURL(objectUrl);try{const source='/api/videos/'+ep.id;video.onloadedmetadata=()=>{if(ep.position>0&&ep.position<video.duration-3)video.currentTime=ep.position};video.src=source;await video.play().catch(()=>{$('playerStatus').textContent='Press play to start.'})}catch(err){$('playerStatus').textContent=err.message}}
-video.onerror=()=>{$('playerStatus').textContent=current?.episodes[episodeIndex]?.linked?'Could not play linked video. Check if the original file was moved, deleted, or uses a codec your browser does not support.':'This video format or codec is not supported by your browser. Try MP4 (H.264/AAC) or WebM.'};video.ontimeupdate=()=>{if(Number.isFinite(video.duration)&&video.duration>60&&!video.paused&&video.duration-video.currentTime<=30)showNext();else if(video.duration-video.currentTime>30){clearNext();nextDismissed=false}if(Date.now()-lastSaved>5000){lastSaved=Date.now();saveProgress()}};video.onpause=()=>{if(!video.ended)clearNext()};video.onseeking=clearNext;video.onended=async()=>{await saveProgress();if(!current)return;if(episodeIndex+1>=current.episodes.length){$('playerStatus').textContent='Season complete.';return}showNext()};function step(delta,completed=false){if(!current||!current.episodes[episodeIndex+delta])return;const old=current.episodes[episodeIndex];const show=current;const previous=episodeIndex;play(current.id,episodeIndex+delta).then(()=>{if(completed&&current===show&&episodeIndex===previous+1){old.position=0;show.lastIndex=previous+1;put('shows',show).catch(()=>{})}})}$('fullscreen').onclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else $('player').requestFullscreen().catch(()=>{})};$('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);$('playNextNow').onclick=()=>step(1,true);$('cancelNext').onclick=()=>{nextDismissed=true;clearNext()};try{$('autoplay').checked=localStorage.getItem('nightstream-autoplay')!=='false'}catch{}$('autoplay').onchange=()=>{try{localStorage.setItem('nightstream-autoplay',$('autoplay').checked)}catch{}if(!$('autoplay').checked)clearNext();else if(video.ended)showNext()};$('back').onclick=async()=>{clearNext();if(document.fullscreenElement)await document.exitFullscreen().catch(()=>{});video.pause();await saveProgress();current=null;video.removeAttribute('src');video.load();if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=null;$('player').classList.remove('active');await refresh()};window.addEventListener('pagehide',saveProgress);refresh().catch(e=>{$('empty').textContent=e.message});
+let nextDismissed=false,nextAnimation=null,switchingEpisode=false;
+// Navigation stays within the current series. Empty seasons are skipped; ambiguous legacy
+// duplicate seasons require manual selection instead of silently choosing a record.
+function episodeTarget(show,index,delta,records=shows){
+  if(!show||![-1,1].includes(delta))return null;
+  const adjacent=index+delta;
+  if(show.episodes[adjacent])return {show,index:adjacent};
+  const season=Number(show.season),candidates=seasonsFor(show,records).filter(s=>s.id!==show.id&&s.episodes.length&&(delta>0?Number(s.season)>season:Number(s.season)<season));
+  if(delta<0)candidates.reverse();
+  if(!candidates.length)return null;
+  const next=candidates[0];
+  if(candidates.filter(s=>Number(s.season)===Number(next.season)).length>1)return null;
+  return {show:next,index:delta>0?0:next.episodes.length-1}
+}
+function clearNext(){clearTimeout(nextTimer);nextTimer=null;nextAnimation?.cancel();nextAnimation=null;$('nextOverlay').classList.add('hidden')}
+function showNext(){
+  if(!current||switchingEpisode||nextDismissed||nextTimer!==null||!$('autoplay').checked)return;
+  const target=episodeTarget(current,episodeIndex,1);if(!target)return;
+  const newSeason=target.show.id!==current.id;
+  $('nextName').textContent=(newSeason?'Season '+target.show.season+' · ':'')+'Episode '+(target.index+1)+': '+target.show.episodes[target.index].name;
+  $('playNextNow').querySelector('.next-label').textContent=newSeason?'Next season →':'Next episode →';
+  $('nextOverlay').classList.remove('hidden');
+  nextAnimation=$('playNextNow').querySelector('.fill').animate([{transform:'scaleX(0)'},{transform:'scaleX(1)'}],{duration:8000,fill:'forwards',easing:'linear'});
+  nextTimer=setTimeout(()=>step(1,true),8000)
+}
+async function saveProgress(completed=false,allowSwitch=false){
+  if((switchingEpisode&&!allowSwitch)||!current||!Number.isFinite(video.duration)||(typeof video.readyState==='number'&&video.readyState<1))return;
+  const ep=current.episodes[episodeIndex];if(!ep)return;
+  ep.duration=video.duration;ep.position=(completed===true||video.ended)?0:video.currentTime;
+  current.lastIndex=(completed===true||video.ended)&&episodeIndex+1<current.episodes.length?episodeIndex+1:episodeIndex;
+  current.lastWatched=Math.max(Date.now(),current.lastWatched||0);
+  try{await put('shows',current)}catch{}
+}
+function updateNavigation(show,i){
+  const previous=episodeTarget(show,i,-1),next=episodeTarget(show,i,1);
+  $('prev').disabled=!previous;$('next').disabled=!next;
+  $('prev').textContent=previous&&previous.show.id!==show.id?'Previous season':'Previous';
+  $('next').textContent=next&&next.show.id!==show.id?'Next season →':'Next episode →'
+}
+async function play(id,i,completed=false){
+  if(switchingEpisode)return;
+  const s=shows.find(x=>x.id===id);if(!s||!s.episodes[i])return;
+  switchingEpisode=true;clearNext();nextDismissed=false;
+  try{
+    if(current){video.pause();await saveProgress(completed,true)}
+    current=s;episodeIndex=i;lastSaved=0;
+    const ep=s.episodes[i];
+    // Make the newly opened episode the resume target immediately, even before media loads.
+    s.lastIndex=i;s.lastWatched=Math.max(Date.now(),...seasonsFor(s).map(record=>(record.lastWatched||0)+1));
+    try{await put('shows',s)}catch{}
+    $('player').classList.add('active');$('nowPlaying').textContent=s.title+' · S'+s.season+' E'+(i+1);updateNavigation(s,i);$('playerStatus').textContent='';
+    if(objectUrl)URL.revokeObjectURL(objectUrl);
+    video.onloadedmetadata=()=>{if(current===s&&episodeIndex===i&&ep.position>0&&ep.position<video.duration-3)video.currentTime=ep.position};
+    video.src='/api/videos/'+ep.id;
+  }catch(err){$('playerStatus').textContent=err.message;return}
+  finally{switchingEpisode=false}
+  await video.play().catch(()=>{if(current===s&&episodeIndex===i)$('playerStatus').textContent='Press play to start.'})
+}
+video.onerror=()=>{$('playerStatus').textContent=current?.episodes[episodeIndex]?.linked?'Could not play linked video. Check if the original file was moved, deleted, or uses a codec your browser does not support.':'This video format or codec is not supported by your browser. Try MP4 (H.264/AAC) or WebM.'};
+video.ontimeupdate=()=>{
+  if(switchingEpisode||!current)return;
+  if(Number.isFinite(video.duration)&&video.duration>60&&!video.paused&&video.duration-video.currentTime<=30)showNext();
+  else if(video.duration-video.currentTime>30){clearNext();nextDismissed=false}
+  if(Date.now()-lastSaved>5000){lastSaved=Date.now();saveProgress()}
+};
+video.onpause=()=>{if(!video.ended)clearNext()};video.onseeking=clearNext;
+video.onended=async()=>{
+  if(!current||switchingEpisode)return;
+  const finished=current,index=episodeIndex;
+  await saveProgress(true);
+  if(current!==finished||episodeIndex!==index||switchingEpisode)return;
+  const target=episodeTarget(finished,index,1);
+  if(!target){$('playerStatus').textContent='No next episode in this library.';return}
+  if(!$('autoplay').checked||nextDismissed){
+    $('playerStatus').textContent=target.show.id!==finished.id?'Season complete. Next season is available.':'Episode complete.';
+    return
+  }
+  showNext()
+};
+async function step(delta,completed=false){
+  if(switchingEpisode||!current)return;
+  const target=episodeTarget(current,episodeIndex,delta);if(!target)return;
+  await play(target.show.id,target.index,completed)
+}
+$('fullscreen').onclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else $('player').requestFullscreen().catch(()=>{})};$('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);$('playNextNow').onclick=()=>step(1,true);$('cancelNext').onclick=()=>{nextDismissed=true;clearNext()};try{$('autoplay').checked=localStorage.getItem('nightstream-autoplay')!=='false'}catch{}$('autoplay').onchange=()=>{try{localStorage.setItem('nightstream-autoplay',$('autoplay').checked)}catch{}if(!$('autoplay').checked)clearNext();else if(video.ended)showNext()};$('back').onclick=async()=>{if(switchingEpisode)return;switchingEpisode=true;clearNext();if(document.fullscreenElement)await document.exitFullscreen().catch(()=>{});video.pause();await saveProgress(false,true);current=null;video.removeAttribute('src');video.load();if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=null;$('player').classList.remove('active');switchingEpisode=false;await refresh()};window.addEventListener('pagehide',()=>saveProgress());refresh().catch(e=>{$('empty').textContent=e.message});
 
 const scrubber=$('scrubber'), waveBase=$('waveBase'), wavePlayed=$('wavePlayed'), waveThumb=$('waveThumb'), timeline=scrubber.parentElement;
 const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
