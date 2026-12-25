@@ -1,7 +1,7 @@
 'use strict';
 async function runTests(html) {
   const assert=(v,msg)=>{if(!v)throw Error(msg)};
-  const ids=new Map(),calls=[],data=new Map(),videoFiles=new Set(),stored=new Map();let n=0,allowDelete=false,failPut=false,failDelete=false;
+  const ids=new Map(),calls=[],data=new Map(),videoFiles=new Set(),stored=new Map(),timers=new Map();let timerId=0,n=0,allowDelete=false,failPut=false,failDelete=false;
   const copy=x=>JSON.parse(JSON.stringify(x));
   const episode=(id,position=0)=>({id,name:id+'.mp4',position,duration:100});
   const seed=[
@@ -12,7 +12,7 @@ async function runTests(html) {
   class Element {
     constructor(tag='div'){this.tagName=tag.toUpperCase();this.children=[];this.style={};this.value='';this.files=[];this.hidden=false;this.disabled=false;this.open=false;this.paused=true;this.duration=NaN;this.currentTime=0;this.ended=false;this.classList={add(){},remove(){},contains(){return false}}}
     append(...xs){this.children.push(...xs)}replaceChildren(...xs){this.children=xs}
-    setAttribute(){}removeAttribute(){}addEventListener(){}querySelector(){return new Element()}
+    setAttribute(){}removeAttribute(){}addEventListener(){}querySelector(){return new Element()}animate(){return{cancel(){}}}
     showModal(){this.open=true}close(){this.open=false}
     reset(){get('showName').value='';get('season').value='1';get('videos').files=[];get('poster').files=[]}
     async play(){this.paused=false}pause(){this.paused=true}load(){}
@@ -30,8 +30,8 @@ async function runTests(html) {
     return{ok:true,json:async()=>({})}
   };
   const js=html.match(/<script>([\s\S]*?)<\/script>/)[1];
-  const execute=new Function('document','fetch','crypto','localStorage','window','matchMedia','MutationObserver','URL','confirm','setTimeout','clearTimeout','requestAnimationFrame','cancelAnimationFrame',js+'\nreturn {refresh,openDetails,openUpload,seriesKey,seasonsFor,groupSeries,duplicateSeason,nextSeasonNumber,sortFiles,saveProgress,play,getShows:()=>shows};');
-  const app=execute(doc,fetchMock,{randomUUID:()=>('test-id-'+(++n))},storage,{addEventListener(){}},()=>({matches:false}),class{observe(){}},{revokeObjectURL(){}},()=>allowDelete,()=>1,()=>{},()=>1,()=>{});
+  const execute=new Function('document','fetch','crypto','localStorage','window','matchMedia','MutationObserver','URL','confirm','setTimeout','clearTimeout','requestAnimationFrame','cancelAnimationFrame',js+'\nreturn {refresh,openDetails,openUpload,seriesKey,seasonsFor,groupSeries,duplicateSeason,nextSeasonNumber,sortFiles,saveProgress,play,episodeTarget,step,getShows:()=>shows};');
+  const app=execute(doc,fetchMock,{randomUUID:()=>('test-id-'+(++n))},storage,{addEventListener(){}},()=>({matches:false}),class{observe(){}},{revokeObjectURL(){}},()=>allowDelete,fn=>{const id=++timerId;timers.set(id,fn);return id},id=>timers.delete(id),()=>1,()=>{});
   await app.refresh();
   assert(get('libraryGrid').children.length===2,'one card per normalized series');
   assert(get('continueGrid').children.length===1,'continue watching grouped');
@@ -109,7 +109,45 @@ async function runTests(html) {
   assert(get('scanStatus').textContent.includes('No original videos were copied'),'import reports zero-copy');
   assert(get('scanImport').disabled,'cannot reuse consumed token');
   app.openDetails('linked-sample');assert(get('episodes').children[0].children.at(-1).textContent==='Remove','linked item has remove instead of delete');
-  return 'PASS: multi-season, episode deletion, folder scan preview, duplicate display, linked import, and token invalidation';
+  // Use a fresh series to exercise the complete cross-season playback path.
+  get('details').close();get('scanFolderDialog').close();
+  const mkSeason=(id,season,episodes)=>({id,title:'Autoplay Sample',season,created:100+season,episodes});
+  const a=mkSeason('autoplay-1',1,[episode('a1',14),episode('a2',40)]);
+  const b=mkSeason('autoplay-2',2,[episode('b-first',23),episode('b-second',0)]);
+  const emptySeason=mkSeason('autoplay-3',3,[]);
+  const later=mkSeason('autoplay-4',4,[episode('d1')]);
+  [a,b,emptySeason,later].forEach(s=>data.set(s.id,copy(s)));
+  await app.refresh();
+  const records=app.getShows(),record=id=>records.find(s=>s.id===id);
+  assert(app.episodeTarget(record('autoplay-1'),0,1).index===1,'next within season');
+  assert(app.episodeTarget(record('autoplay-1'),1,1).show.id==='autoplay-2','next season target');
+  assert(app.episodeTarget(record('autoplay-2'),0,-1).index===1,'previous season last episode');
+  assert(app.episodeTarget(record('autoplay-2'),1,1).show.id==='autoplay-4','skip empty seasons');
+  assert(app.episodeTarget(record('autoplay-4'),0,1)===null,'end of series stops, does not enter other show');
+  const ambiguous=mkSeason('autoplay-2-copy',2,[episode('dup')]);
+  assert(app.episodeTarget(record('autoplay-1'),1,1,[...records,ambiguous])===null,'ambiguous duplicate season is not chosen automatically');
+  await app.play('autoplay-1',1);assert(get('next').textContent.includes('Next season'),'cross-season next labeled');
+  v.duration=100;v.currentTime=100;v.ended=true;get('autoplay').checked=true;
+  await v.onended();
+  assert(get('nextName').textContent.includes('Season 2')&&get('nextName').textContent.includes('Episode 1'),'countdown previews next season episode 1');
+  assert(timers.size===1,'autoplay countdown scheduled');
+  await [...timers.values()][0]();
+  v.ended=false;
+  assert(v.src==='/api/videos/b-first','autoplay advances into next season');
+  assert(data.get('autoplay-1').episodes[0].position===14&&data.get('autoplay-1').episodes[1].position===0,'other positions preserved and completed episode reset');
+  assert(data.get('autoplay-2').episodes[0].position===23,'next season stored progress preserved');
+  assert(data.get('autoplay-2').lastWatched>data.get('autoplay-1').lastWatched,'continue watching selects new season immediately');
+  assert(get('prev').textContent==='Previous season','previous season labeled');
+  // The same navigation works manually when autoplay is disabled.
+  v.duration=100;v.currentTime=30;await get('prev').onclick();
+  assert(v.src==='/api/videos/a2','previous crosses boundary');
+  get('autoplay').checked=false;v.duration=100;v.currentTime=100;v.ended=true;await v.onended();
+  assert(timers.size===0&&v.src==='/api/videos/a2','autoplay preference respected');
+  await get('next').onclick();v.ended=false;
+  assert(v.src==='/api/videos/b-first','manual Next season works with autoplay off');
+  await app.play('autoplay-4',0);v.duration=100;v.currentTime=100;v.ended=true;get('autoplay').checked=true;await v.onended();
+  assert(get('next').disabled&&timers.size===0&&get('playerStatus').textContent.includes('No next episode'),'last imported season stops');
+  return 'PASS: multi-season, deletion, folder import, cross-season navigation, autoplay countdown, resume progress and autoplay preference';
 }
 
 runTests(require('node:fs').readFileSync(require('node:path').join(__dirname,'..','index.html'),'utf8')).then(console.log).catch(err=>{console.error(err);process.exitCode=1});
