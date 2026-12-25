@@ -1,7 +1,7 @@
 'use strict';
 async function runTests(html) {
   const assert=(v,msg)=>{if(!v)throw Error(msg)};
-  const ids=new Map(),calls=[],data=new Map(),videoFiles=new Set(),stored=new Map();let n=0;
+  const ids=new Map(),calls=[],data=new Map(),videoFiles=new Set(),stored=new Map();let n=0,allowDelete=false,failPut=false,failDelete=false;
   const copy=x=>JSON.parse(JSON.stringify(x));
   const episode=(id,position=0)=>({id,name:id+'.mp4',position,duration:100});
   const seed=[
@@ -22,14 +22,14 @@ async function runTests(html) {
   const storage={getItem:k=>stored.get(k),setItem:(k,v)=>stored.set(k,v)};
   const fetchMock=async(url,options={})=>{const [,kind,id]=url.slice(1).split('/');const method=options.method||'GET';calls.push({kind,id,method});
     if(method==='GET'&&kind==='shows')return{ok:true,json:async()=>[...data.values()].map(copy)};
-    if(method==='PUT'&&kind==='shows'){const s=JSON.parse(options.body);data.set(id,s);return{ok:true}}
+    if(method==='PUT'&&kind==='shows'){if(failPut)return{ok:false,status:500};const s=JSON.parse(options.body);data.set(id,s);return{ok:true}}
     if(method==='PUT'&&kind==='videos'){videoFiles.add(id);return{ok:true}}
-    if(method==='DELETE'&&kind==='videos'){videoFiles.delete(id);return{ok:true}}
+    if(method==='DELETE'&&kind==='videos'){if(failDelete)return{ok:false,status:500};videoFiles.delete(id);return{ok:true}}
     return{ok:true,json:async()=>({})}
   };
   const js=html.match(/<script>([\s\S]*?)<\/script>/)[1];
   const execute=new Function('document','fetch','crypto','localStorage','window','matchMedia','MutationObserver','URL','confirm','setTimeout','clearTimeout','requestAnimationFrame','cancelAnimationFrame',js+'\nreturn {refresh,openDetails,openUpload,seriesKey,seasonsFor,groupSeries,duplicateSeason,nextSeasonNumber,sortFiles,saveProgress,play,getShows:()=>shows};');
-  const app=execute(doc,fetchMock,{randomUUID:()=>('test-id-'+(++n))},storage,{addEventListener(){}},()=>({matches:false}),class{observe(){}},{revokeObjectURL(){}},()=>false,()=>1,()=>{},()=>1,()=>{});
+  const app=execute(doc,fetchMock,{randomUUID:()=>('test-id-'+(++n))},storage,{addEventListener(){}},()=>({matches:false}),class{observe(){}},{revokeObjectURL(){}},()=>allowDelete,()=>1,()=>{},()=>1,()=>{});
   await app.refresh();
   assert(get('libraryGrid').children.length===2,'one card per normalized series');
   assert(get('continueGrid').children.length===1,'continue watching grouped');
@@ -63,7 +63,40 @@ async function runTests(html) {
   assert(data.get('season-1').episodes[1].position===37,'other original episode untouched');
   assert(data.get('season-2').episodes[0].position===52,'season 2 playback position saved independently');
   assert(!calls.some(c=>c.method==='DELETE'),'no deletion during successful imports/progress changes');
-  return 'PASS: grouping, season selector, add season, natural numbering, duplicate prevention, append, existing videos/records/history, independent playback progress';
+  // Deleting is only possible after an explicit confirmation, using simulated files.
+  app.openDetails('season-1');
+  const buttonAt=i=>get('episodes').children[i].children.at(-1);
+  const snapshot=JSON.stringify(data.get('season-1')),deleteCount=calls.filter(c=>c.method==='DELETE').length;
+  await buttonAt(0).onclick();
+  assert(JSON.stringify(data.get('season-1'))===snapshot&&calls.filter(c=>c.method==='DELETE').length===deleteCount,'cancel preserves episode and file');
+  allowDelete=true;failPut=true;
+  await buttonAt(0).onclick();
+  assert(JSON.stringify(data.get('season-1'))===snapshot&&videoFiles.has('s1e1'),'failed metadata write leaves video intact');
+  failPut=false;
+  // Point resume at the surviving episode; deleting the prior episode should keep that ID.
+  const rec=data.get('season-1');rec.lastIndex=1;data.set(rec.id,rec);await app.refresh();app.openDetails('season-1');
+  const season2Before=JSON.stringify(data.get('season-2'));
+  await buttonAt(0).onclick();
+  const after=data.get('season-1');
+  assert(after.episodes.length===1&&after.episodes[0].id==='s1e2','only selected episode removed');
+  assert(after.lastIndex===0&&after.episodes[0].position===37,'resume follows surviving episode with progress');
+  assert(!videoFiles.has('s1e1')&&videoFiles.has('s1e2'),'only deleted episode video removed');
+  assert(JSON.stringify(data.get('season-2'))===season2Before,'other season untouched');
+  assert(get('episodes').children[0].children[0].textContent==='01','episode list renumbered');
+  // Deleting final episode retains empty season, clears its resume state, and does not remove cover.
+  await buttonAt(0).onclick();
+  const empty=data.get('season-1');
+  assert(empty.episodes.length===0&&empty.lastIndex===0&&!empty.lastWatched&&empty.poster==='poster-1','empty season retained and obsolete resume cleared');
+  assert(get('detailsPlay').disabled,'empty season cannot play');
+  // An episode shared by another record must not have its video file removed.
+  const shared={id:'shared-record',title:'Another Series',season:11,created:4,episodes:[episode('s2e1')]};data.set(shared.id,shared);await app.refresh();app.openDetails('season-2');
+  await buttonAt(0).onclick();
+  assert(data.get('season-2').episodes.length===0&&videoFiles.has('s2e1'),'referenced video protected');
+  // If cleanup fails, metadata stays consistent and the UI reports the leftover copy.
+  app.openDetails('other-series');failDelete=true;await buttonAt(0).onclick();
+  assert(data.get('other-series').episodes.length===0&&videoFiles.has('b1'),'failed cleanup leaves harmless unused video');
+  assert(get('episodeDeleteStatus').textContent.includes('could not be cleaned up'),'cleanup failure reported');
+  return 'PASS: multi-season regression suite; deletion confirmation, cancellation, failure safety, resume preservation, renumbering, final episode, shared video protection and cleanup failure';
 }
 
 runTests(require('node:fs').readFileSync(require('node:path').join(__dirname,'..','index.html'),'utf8')).then(console.log).catch(err=>{console.error(err);process.exitCode=1});
