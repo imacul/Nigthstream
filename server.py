@@ -3,10 +3,12 @@ import json, os, re, shutil, tempfile, threading, mimetypes
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
+from folder_scan import FolderScanner, read_records
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/".nightstream"
 DATA.mkdir(exist_ok=True)
 LOCK=threading.RLock()
+SCANNER=FolderScanner(DATA, LOCK)
 def location(kind, ident):
     if kind not in ("shows","videos","posters") or not re.fullmatch(r"[a-f0-9-]{36}",ident):
         raise ValueError("Invalid library identifier")
@@ -37,6 +39,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200,json.dumps(items).encode())
             if len(parts)!=3 or parts[0]!="api": return self.reply(404)
             path=location(parts[1],parts[2])
+            linked_type=None
+            if parts[1]=="videos" and not path.is_file():
+                linked=SCANNER.resolve_link(parts[2])
+                if linked: path,linked_type=linked
             if not path.is_file(): return self.reply(404)
             if parts[1]=="shows": return self.reply(200,path.read_bytes())
             with path.open("rb") as f:
@@ -52,7 +58,7 @@ class Handler(BaseHTTPRequestHandler):
                     if start>end or start>=size:
                         self.send_response(416); self.send_header("Content-Range",f"bytes */{size}"); self.send_header("Content-Length","0"); self.end_headers(); return
                 typfile=path.with_suffix(".type")
-                typ=typfile.read_text() if typfile.exists() else "application/octet-stream"
+                typ=linked_type or (typfile.read_text() if typfile.exists() else "application/octet-stream")
                 self.send_response(206 if range_header else 200)
                 self.send_header("Content-Type",typ)
                 self.send_header("X-Content-Type-Options","nosniff")
@@ -69,7 +75,23 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(chunk); remaining-=len(chunk)
         except (BrokenPipeError,ConnectionResetError): pass
         except ValueError: self.reply(400)
+        except OSError: self.reply(404)
     do_HEAD=do_GET
+    def do_POST(self):
+        if not self.allowed(): return self.reply(403)
+        parts=self.route()
+        if parts not in (["api","scan-folder"], ["api","import-folder"]): return self.reply(404)
+        if self.headers.get("Content-Type","").split(";")[0].lower() != "application/json": return self.reply(415)
+        try:
+            length=int(self.headers.get("Content-Length","-1"))
+            if length < 0 or length > 16384: return self.reply(413)
+            body=json.loads(self.rfile.read(length))
+            if not isinstance(body,dict): raise ValueError("Expected JSON object")
+            result=SCANNER.scan(body.get("folder")) if parts[1]=="scan-folder" else SCANNER.commit(body.get("token"))
+            return self.reply(200,json.dumps(result,ensure_ascii=False).encode())
+        except (ValueError,TypeError,RuntimeError,OSError) as err:
+            message=str(err) or "Unable to access the selected folder."
+            return self.reply(400,json.dumps({"error":message}).encode())
     def do_PUT(self):
         if not self.allowed(): return self.reply(403)
         parts=self.route()
@@ -77,6 +99,7 @@ class Handler(BaseHTTPRequestHandler):
         temp=None
         try:
             path=location(parts[1],parts[2])
+            if parts[1]=="videos" and SCANNER.link_metadata(parts[2]): return self.reply(409)
             length=int(self.headers.get("Content-Length","-1"))
             if length<0: return self.reply(411)
             if parts[1]=="shows" and length>10*1024*1024: return self.reply(413)
@@ -108,10 +131,16 @@ class Handler(BaseHTTPRequestHandler):
         try:
             path=location(parts[1],parts[2])
             with LOCK:
+                if parts[1]=="videos" and SCANNER.link_metadata(parts[2]):
+                    if any(ep.get("id")==parts[2] for show in read_records(DATA) for ep in show.get("episodes",[])):
+                        return self.reply(409)
+                    SCANNER.link_location(parts[2]).unlink(missing_ok=True)
+                # Only library-owned paths are removed; linked source paths never reach unlink().
                 path.unlink(missing_ok=True)
                 if parts[1]!="shows": path.with_suffix(".type").unlink(missing_ok=True)
             self.reply(200,b'{"ok":true}')
         except ValueError: self.reply(400)
+        except OSError: self.reply(500)
 if __name__=="__main__":
     print("Nightstream: http://localhost:8000 (offline-ready)")
     ThreadingHTTPServer(("127.0.0.1",8000),Handler).serve_forever()
