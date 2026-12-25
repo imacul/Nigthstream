@@ -21,6 +21,8 @@ async function runTests(html) {
   const doc={getElementById:get,createElement:tag=>new Element(tag),addEventListener(){},fullscreenElement:null};
   const storage={getItem:k=>stored.get(k),setItem:(k,v)=>stored.set(k,v)};
   const fetchMock=async(url,options={})=>{const [,kind,id]=url.slice(1).split('/');const method=options.method||'GET';calls.push({kind,id,method});
+    if(method==='POST'&&kind==='scan-folder')return{ok:true,json:async()=>({token:'scan-test',found:2,ready:1,duplicates:1,conflicts:0,skipped:0,truncated:false,groups:[{title:'Linked Sample',season:1,count:1,existing:false,sample:['Linked.Sample.S01E01.mp4']}]})};
+    if(method==='POST'&&kind==='import-folder'){if(JSON.parse(options.body).token!=='scan-test')throw Error('Wrong scan token');data.set('linked-sample',{id:'linked-sample',title:'Linked Sample',season:1,created:10,episodes:[{...episode('linked-ep'),linked:true}]});return{ok:true,json:async()=>({imported:1,groups:1,duplicates:1,conflicts:0,missing:0,errors:[]})}}
     if(method==='GET'&&kind==='shows')return{ok:true,json:async()=>[...data.values()].map(copy)};
     if(method==='PUT'&&kind==='shows'){if(failPut)return{ok:false,status:500};const s=JSON.parse(options.body);data.set(id,s);return{ok:true}}
     if(method==='PUT'&&kind==='videos'){videoFiles.add(id);return{ok:true}}
@@ -96,7 +98,18 @@ async function runTests(html) {
   app.openDetails('other-series');failDelete=true;await buttonAt(0).onclick();
   assert(data.get('other-series').episodes.length===0&&videoFiles.has('b1'),'failed cleanup leaves harmless unused video');
   assert(get('episodeDeleteStatus').textContent.includes('could not be cleaned up'),'cleanup failure reported');
-  return 'PASS: multi-season regression suite; deletion confirmation, cancellation, failure safety, resume preservation, renumbering, final episode, shared video protection and cleanup failure';
+  get('scanFolderBtn').onclick();assert(get('scanFolderDialog').open,'folder dialog opens');
+  get('scanPath').value='/sample/media';await get('scanFolderForm').onsubmit({preventDefault(){}});
+  assert(get('scanGroups').children.length===1,'scan preview lists detected season');
+  assert(!get('scanImport').disabled,'successful scan enables import');
+  assert(get('scanStatus').textContent.includes('1 duplicates skipped'),'duplicate count shown');
+  get('scanPath').oninput();assert(get('scanImport').disabled,'editing path invalidates scan');
+  await get('scanFolderForm').onsubmit({preventDefault(){}});await get('scanImport').onclick();
+  assert(data.get('linked-sample').episodes[0].linked,'linked import updates library');
+  assert(get('scanStatus').textContent.includes('No original videos were copied'),'import reports zero-copy');
+  assert(get('scanImport').disabled,'cannot reuse consumed token');
+  app.openDetails('linked-sample');assert(get('episodes').children[0].children.at(-1).textContent==='Remove','linked item has remove instead of delete');
+  return 'PASS: multi-season, episode deletion, folder scan preview, duplicate display, linked import, and token invalidation';
 }
 
 runTests(require('node:fs').readFileSync(require('node:path').join(__dirname,'..','index.html'),'utf8')).then(console.log).catch(err=>{console.error(err);process.exitCode=1});
